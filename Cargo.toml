@@ -1,0 +1,12 @@
+[package]
+name = "traced"
+version = "0.1.0"
+edition = "2024"
+description = "Forensic registrant-cluster attestation: clusters a scam operator's domain portfolio by shared WHOIS selectors and surfaces the cover-name slip that leaks the real identity. SHA-256 input fingerprinting. Zero dependencies. Sibling to logwitness."
+authors = ["Patrick Crosby"]
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["forensics", "osint", "whois", "scam", "incident-response"]
+categories = ["command-line-utilities"]
+
+[dependencies]
