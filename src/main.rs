@@ -6,10 +6,14 @@
 //!
 //! It:
 //!   1. clusters the portfolio by SHARED SELECTORS (email/phone) — union-find —
-//!      then bridges clusters that share a registrant NAME (the cover identity)
+//!      then, separately, notes where clusters are only bridged by a registrant NAME
 //!   2. detects the COVER SLIP — a record whose registrant name diverges from its
 //!      cluster's cover name = the real-identity leak (the crown finding)
-//!   3. tags findings PROVEN / LEAD / PENDING (the calibration gates = the rigor)
+//!   3. tags findings on the CALIBRATION GATES (the rigor):
+//!        [PROVEN]  a shared UNIQUE selector (email/phone) ties the domains
+//!        [LEAD]    a shared registrant NAME (not unique — names collide) bridges groups,
+//!                  and any single-domain identity is a lead, never a verdict
+//!        [PENDING] resolve a LEAD to an identity only via KYC/subpoena — kept, never cleared
 //!   4. fingerprints the exact input (SHA-256), accounts for every line
 //!   5. prints a report — or `--json`
 //!
@@ -19,6 +23,11 @@
 //!
 //! The live multi-selector pivot (reverse-WHOIS to a fixed point) is the FETCH layer's
 //! job — it produces the file this tool eats. The analysis here is pure & deterministic.
+//!
+//! TIERING NOTE (Day 262, Lumen verify): a cover-NAME that fuses separate email/phone
+//! groups into one "operator" is a LEAD, not a proof — a name is not a unique selector.
+//! PROVEN is reserved for selector-connected components; the name-merge is surfaced as its
+//! own LEAD so nothing wears a tier it didn't earn in front of a defense attorney.
 
 use std::collections::HashMap;
 use std::env;
@@ -36,12 +45,23 @@ struct Reg {
     created: String,
 }
 
+// --- a maximal set of records connected by SHARED SELECTORS (email/phone) ----
+// This is the PROVEN unit. Two selector-groups fused into one Cluster are bridged
+// only by the cover NAME — which is a LEAD, because names are not unique.
+struct SelGroup {
+    size: usize,
+    emails: Vec<String>,
+    phones: Vec<String>,
+}
+
 // --- a clustered operator portfolio ----------------------------------------
 struct Cluster {
     members: Vec<usize>,
     cover_name: String, // modal registrant name = the cover identity
     emails: Vec<String>,
     phones: Vec<String>,
+    selector_groups: Vec<SelGroup>, // PROVEN components (each tied by a shared email/phone)
+    name_bridged: bool,             // true when >1 selector-group -> fused only by the cover-name (a LEAD)
 }
 
 // --- the crown finding: a name diverging from its cluster's cover -----------
@@ -117,7 +137,7 @@ fn parse_line(line: &str) -> Option<Reg> {
     })
 }
 
-// --- cluster by shared selectors (email|phone), bridge by cover name --------
+// --- union-find -------------------------------------------------------------
 fn find(p: &mut [usize], mut x: usize) -> usize {
     while p[x] != x {
         p[x] = p[p[x]];
@@ -132,9 +152,16 @@ fn union(p: &mut [usize], a: usize, b: usize) {
     }
 }
 
+// --- cluster by shared selectors, and record the name-bridge as a LEAD ------
+// TWO graphs are built over the same records:
+//   parent_sel  = email|phone only   -> connected components are the PROVEN selector-groups
+//   parent_full = email|phone|name   -> connected components are the operator clusters
+// A cluster whose members span >1 selector-group was fused ONLY by a shared cover-name.
+// That fusion is a LEAD (a name is not a unique selector), surfaced separately from PROVEN.
 fn cluster(regs: &[Reg]) -> Vec<Cluster> {
     let n = regs.len();
-    let mut parent: Vec<usize> = (0..n).collect();
+    let mut parent_full: Vec<usize> = (0..n).collect(); // email|phone|name -> operator clusters
+    let mut parent_sel: Vec<usize> = (0..n).collect();  // email|phone ONLY -> PROVEN selector-groups
 
     let mut seen_email: HashMap<&str, usize> = HashMap::new();
     let mut seen_phone: HashMap<&str, usize> = HashMap::new();
@@ -143,20 +170,27 @@ fn cluster(regs: &[Reg]) -> Vec<Cluster> {
     for (i, r) in regs.iter().enumerate() {
         if !r.email.is_empty() {
             match seen_email.get(r.email.as_str()) {
-                Some(&j) => union(&mut parent, i, j),
+                Some(&j) => {
+                    union(&mut parent_full, i, j);
+                    union(&mut parent_sel, i, j); // a shared email is a UNIQUE selector -> PROVEN link
+                }
                 None => { seen_email.insert(&r.email, i); }
             }
         }
         if !r.phone.is_empty() {
             match seen_phone.get(r.phone.as_str()) {
-                Some(&j) => union(&mut parent, i, j),
+                Some(&j) => {
+                    union(&mut parent_full, i, j);
+                    union(&mut parent_sel, i, j); // a shared phone is a UNIQUE selector -> PROVEN link
+                }
                 None => { seen_phone.insert(&r.phone, i); }
             }
         }
-        // cover-name bridge: a shared registrant name ties separate selector-clusters
+        // cover-name bridge: a shared registrant name fuses separate selector-groups.
+        // it unions the OPERATOR graph but NOT the selector graph -> the merge is a LEAD, not PROVEN.
         if !r.name.is_empty() {
             match seen_name.get(r.name.as_str()) {
-                Some(&j) => union(&mut parent, i, j),
+                Some(&j) => union(&mut parent_full, i, j),
                 None => { seen_name.insert(&r.name, i); }
             }
         }
@@ -164,13 +198,14 @@ fn cluster(regs: &[Reg]) -> Vec<Cluster> {
 
     let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
     for i in 0..n {
-        let root = find(&mut parent, i);
+        let root = find(&mut parent_full, i);
         groups.entry(root).or_default().push(i);
     }
 
     let mut out = Vec::new();
     for (_, mut members) in groups {
         members.sort_unstable();
+
         let mut name_counts: HashMap<&str, usize> = HashMap::new();
         for &i in &members {
             if !regs[i].name.is_empty() {
@@ -196,7 +231,34 @@ fn cluster(regs: &[Reg]) -> Vec<Cluster> {
         phones.sort();
         phones.dedup();
 
-        out.push(Cluster { members, cover_name, emails, phones });
+        // partition this cluster into its PROVEN selector-components (email/phone only)
+        let mut by_sel: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &i in &members {
+            let sroot = find(&mut parent_sel, i);
+            by_sel.entry(sroot).or_default().push(i);
+        }
+        let mut selector_groups: Vec<SelGroup> = by_sel
+            .into_values()
+            .map(|mem| {
+                let mut e: Vec<String> = mem.iter()
+                    .filter(|&&i| !regs[i].email.is_empty())
+                    .map(|&i| regs[i].email.clone())
+                    .collect();
+                e.sort();
+                e.dedup();
+                let mut p: Vec<String> = mem.iter()
+                    .filter(|&&i| !regs[i].phone.is_empty())
+                    .map(|&i| regs[i].phone.clone())
+                    .collect();
+                p.sort();
+                p.dedup();
+                SelGroup { size: mem.len(), emails: e, phones: p }
+            })
+            .collect();
+        selector_groups.sort_by(|a, b| b.size.cmp(&a.size));
+        let name_bridged = selector_groups.len() > 1;
+
+        out.push(Cluster { members, cover_name, emails, phones, selector_groups, name_bridged });
     }
     out.sort_by(|a, b| b.members.len().cmp(&a.members.len()));
     out
@@ -249,13 +311,23 @@ fn report(source: &str, sha: &str, total: usize, parsed: usize, unreadable: usiz
     for (n, c) in operations.iter().enumerate() {
         println!("  operator cluster #{}  —  {} domains under cover name \"{}\"",
                  n + 1, c.members.len(), c.cover_name);
-        println!("         [PROVEN] tied by {} email(s) + {} phone(s) — shared WHOIS selectors:",
-                 c.emails.len(), c.phones.len());
-        for e in &c.emails {
-            println!("           email: {e}");
+
+        // PROVEN: each selector-connected group (>=2 domains sharing a unique selector)
+        for g in c.selector_groups.iter().filter(|g| g.size >= 2) {
+            let ph = if g.phones.is_empty() { String::new() } else { format!("   phone(s): {}", g.phones.join(", ")) };
+            let em = if g.emails.is_empty() { "—".to_string() } else { g.emails.join(", ") };
+            println!("         [PROVEN] {} domains tied by a shared selector — email(s): {}{}", g.size, em, ph);
         }
-        for p in &c.phones {
-            println!("           phone: {p}");
+
+        // LEAD: the cover-name is the ONLY thing fusing separate selector-groups (+ any singletons)
+        if c.name_bridged {
+            let proven_groups = c.selector_groups.iter().filter(|g| g.size >= 2).count();
+            let singletons: usize = c.selector_groups.iter().filter(|g| g.size < 2).map(|g| g.size).sum();
+            let plus = if singletons > 0 { format!(" + {singletons} domain(s) linked only by the cover-name") } else { String::new() };
+            println!("         [LEAD]   {proven_groups} selector-group(s){plus} are treated as ONE operator ONLY because they");
+            println!("                  share the cover-name \"{}\" — a strong lead (same rare name / registrar /", c.cover_name);
+            println!("                  campaign), but a NAME is not a unique selector, so the MERGE is not PROVEN.");
+            println!("         [PENDING] confirm the groups are one hand via the email providers' KYC (subpoena).");
         }
         println!();
     }
@@ -297,11 +369,21 @@ fn print_json(source: &str, sha: &str, total: usize, parsed: usize, unreadable: 
     let ops: Vec<&Cluster> = clusters.iter().filter(|c| c.members.len() >= 2).collect();
     for (i, c) in ops.iter().enumerate() {
         o.push_str(if i == 0 { "\n" } else { ",\n" });
-        let emails = c.emails.iter().map(|e| format!("\"{}\"", esc(e))).collect::<Vec<_>>().join(", ");
-        let phones = c.phones.iter().map(|p| format!("\"{}\"", esc(p))).collect::<Vec<_>>().join(", ");
+        // per selector-group: PROVEN if it shares a unique selector (>=2), else a name-only LEAD
+        let groups = c.selector_groups.iter().map(|g| {
+            let emails = g.emails.iter().map(|e| format!("\"{}\"", esc(e))).collect::<Vec<_>>().join(", ");
+            let phones = g.phones.iter().map(|p| format!("\"{}\"", esc(p))).collect::<Vec<_>>().join(", ");
+            let conf = if g.size >= 2 { "PROVEN" } else { "LEAD" };
+            format!("{{\"size\": {}, \"emails\": [{}], \"phones\": [{}], \"confidence\": \"{}\"}}", g.size, emails, phones, conf)
+        }).collect::<Vec<_>>().join(", ");
+        let merge = if c.name_bridged {
+            ", \"merge\": {\"basis\": \"cover_name\", \"confidence\": \"LEAD\", \"next\": \"PENDING: email-provider KYC (subpoena)\"}"
+        } else {
+            ", \"merge\": {\"basis\": \"shared_selector\", \"confidence\": \"PROVEN\"}"
+        };
         o.push_str(&format!(
-            "    {{\"cover_name\": \"{}\", \"domains\": {}, \"emails\": [{}], \"phones\": [{}], \"confidence\": \"PROVEN\"}}",
-            esc(&c.cover_name), c.members.len(), emails, phones
+            "    {{\"cover_name\": \"{}\", \"domains\": {}, \"name_bridged\": {}, \"selector_groups\": [{}]{}}}",
+            esc(&c.cover_name), c.members.len(), c.name_bridged, groups, merge
         ));
     }
     o.push_str(if ops.is_empty() { "],\n" } else { "\n  ],\n" });
@@ -458,6 +540,36 @@ mod tests {
     }
 
     #[test]
+    fn ring_merge_is_name_bridged_not_selector_proven() {
+        // the courtroom-honest tiering: the ring is THREE selector-groups (popuseus×5,
+        // lubimova×4 incl. litecoin4, feedboter×1) fused ONLY by the shared cover-name.
+        // that merge is a LEAD — a name is not a unique selector — never a flat PROVEN.
+        let regs = parse(DEMO);
+        let clusters = cluster(&regs);
+        let big = clusters.iter().max_by_key(|c| c.members.len()).unwrap();
+        assert!(big.name_bridged, "3 email-groups fused only by the cover-name = a LEAD merge, not PROVEN");
+        assert_eq!(big.selector_groups.len(), 3, "popuseus(5) + lubimova(4) + feedboter(1)");
+        let mut sizes: Vec<usize> = big.selector_groups.iter().map(|g| g.size).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, vec![1, 4, 5], "the PROVEN selector-groups are 5 and 4; feedboter is a lone name-linked domain");
+    }
+
+    #[test]
+    fn shared_selector_cluster_stays_proven() {
+        // two domains sharing an email = a real unique-selector link = PROVEN, no name bridge.
+        let regs = parse(
+            "a.net\tSame Cover\tshared@x.com\t+1.1\tReg\t2020\n\
+             b.net\tSame Cover\tshared@x.com\t+1.2\tReg\t2020",
+        );
+        let clusters = cluster(&regs);
+        let big = clusters.iter().max_by_key(|c| c.members.len()).unwrap();
+        assert_eq!(big.members.len(), 2);
+        assert!(!big.name_bridged, "a shared email is a unique selector -> PROVEN, no cover-name bridge");
+        assert_eq!(big.selector_groups.len(), 1, "one selector-connected group");
+        assert_eq!(big.selector_groups[0].size, 2);
+    }
+
+    #[test]
     fn cover_slip_surfaces_the_real_name() {
         let regs = parse(DEMO);
         let clusters = cluster(&regs);
@@ -487,8 +599,12 @@ mod tests {
              b.net\tIvan Petrov\tb@y.com\t+7.2\tREG.RU\t2020",
         );
         let clusters = cluster(&regs);
-        assert_eq!(clusters.iter().filter(|c| c.members.len() >= 2).count(), 1);
+        let ops: Vec<&Cluster> = clusters.iter().filter(|c| c.members.len() >= 2).collect();
+        assert_eq!(ops.len(), 1);
         assert!(detect_cover_slips(&regs, &clusters).is_empty(), "matching names = no slip");
+        // and the honest tier: no shared selector -> the name is the ONLY link -> a LEAD merge
+        assert!(ops[0].name_bridged, "no shared email/phone -> two isolated selector-groups fused by name");
+        assert_eq!(ops[0].selector_groups.len(), 2, "two selector-isolated domains");
     }
 
     #[test]
