@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "tracewitness"
+name = "traced"
 version = "0.1.0"

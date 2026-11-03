@@ -8,7 +8,7 @@
 //!   1. clusters the portfolio by SHARED SELECTORS (email/phone) — union-find —
 //!      then, separately, notes where clusters are only bridged by a registrant NAME
 //!   2. detects the COVER SLIP — a record whose registrant name diverges from its
-//!      cluster's cover name = the real-identity leak (the crown finding)
+//!      cluster's cover name = a possible identity leak, graded LEAD (the crown finding)
 //!   3. tags findings on the CALIBRATION GATES (the rigor):
 //!        [PROVEN]  a shared UNIQUE selector (email/phone) ties the domains
 //!        [LEAD]    a shared registrant NAME (not unique — names collide) bridges groups,
@@ -67,7 +67,7 @@ struct Cluster {
 // --- the crown finding: a name diverging from its cluster's cover -----------
 struct CoverSlip {
     domain: String,
-    leaked_name: String, // the divergent name (the real-identity lead)
+    leaked_name: String, // the divergent name (a possible identity leak; a LEAD)
     cover_name: String,  // what the rest of the cluster claims
     shared_email: String,
     registrar: String,
@@ -86,7 +86,7 @@ fn main() {
                 std::process::exit(1);
             }
         },
-        None => ("<built-in demo: vet4.net operator>".to_string(), DEMO.as_bytes().to_vec()),
+        None => ("<built-in demo: the vet4.net ring's structure (domains, registrars, dates from public reverse-WHOIS, 2026-06-22); every registrant name, email and phone is a fictional placeholder>".to_string(), DEMO.as_bytes().to_vec()),
     };
 
     let sha = sha256_hex(&raw); // chain-of-custody fingerprint over exact bytes
@@ -294,6 +294,7 @@ fn report(source: &str, sha: &str, total: usize, parsed: usize, unreadable: usiz
     println!("  traced — registrant-cluster forensic report");
     println!("  source: {source}");
     println!("  sha256: {sha}");
+    println!("  note:   registrant names are WHOIS fields as published; a name is a LEAD, never a verified identity");
     if unreadable > 0 {
         println!("  parsed: {parsed} of {total} records   ({unreadable} unreadable — preserved, not dropped)");
     } else {
@@ -335,7 +336,7 @@ fn report(source: &str, sha: &str, total: usize, parsed: usize, unreadable: usiz
     if slips.is_empty() {
         println!("  No cover-name slip — the registrant name holds across the cluster.");
     } else {
-        println!("  ** {} COVER-NAME SLIP(S) — the real identity leaked: **\n", slips.len());
+        println!("  ** {} COVER-NAME SLIP(S) — a different registrant name on a shared selector (a possible identity leak): **\n", slips.len());
         for s in slips {
             println!("  [!]  {}", s.domain);
             println!("         registrant here: \"{}\"  —  the cluster's cover is \"{}\"",
@@ -489,21 +490,23 @@ fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-// --- built-in demo: today's vet4.net operator (subset of the 25-domain ring)
-// One cover name ("Anastasiya Giguleva") across three registration emails — and
-// litecoin4.net, on a different registrar, where the cover dropped to "christina
-// lubimova" (the real-identity slip). All from public reverse-WHOIS, 2026-06-22.
+// --- built-in demo: the STRUCTURE of the vet4.net case (subset of the 25-domain ring). Domains,
+// registrars and creation dates are as in the public reverse-WHOIS of 2026-06-22. EVERY registrant
+// name, email and phone is a FICTIONAL PLACEHOLDER (legal placeholder names; RFC 2606 example
+// domains; the 202-555-01xx fictional range), so the demo names no real person.
+// The shape is kept exactly: one cover name ("Jane Doe") across three registration emails, and
+// litecoin4.net, on a different registrar, where the name diverges ("Mary Roe": the slip, a LEAD).
 const DEMO: &str = "\
-vet4.net\tAnastasiya Giguleva\tpopuseus@gmail.com\t+7.9021003024\tREG.RU\t2020-10-30\n\
-musk4you.com\tAnastasiya Giguleva\tpopuseus@gmail.com\t+7.9021003024\tREG.RU\t2020-07-03\n\
-4bittrex.net\tAnastasiya Giguleva\tpopuseus@gmail.com\t+7.9021003024\tREG.RU\t2020-11-05\n\
-tesla4.net\tAnastasiya Giguleva\tpopuseus@gmail.com\t+7.9021003024\tREG.RU\t2021-05-21\n\
-shiba4.net\tAnastasiya Giguleva\tpopuseus@gmail.com\t+7.9021003024\tREG.RU\t2021-05-30\n\
-4biden.net\tAnastasiya Giguleva\tlubimova.christina@yandex.ru\t+7.9592395122\tREG.RU\t2020-12-20\n\
-chamath4.net\tAnastasiya Giguleva\tlubimova.christina@yandex.ru\t+7.9592395122\tREG.RU\t2021-01-22\n\
-elon4.net\tAnastasiya Giguleva\tlubimova.christina@yandex.ru\t+7.9592395122\tREG.RU\t2021-02-03\n\
-musk4promo.com\tAnastasiya Giguleva\tfeedboter@gmail.com\t+7.9643320671\tREG.RU\t2020-07-03\n\
-litecoin4.net\tchristina lubimova\tlubimova.christina@yandex.ru\t+7.0000000000\tPDR/PublicDomainRegistry\t2022-02-07\n\
+vet4.net\tJane Doe\tcover.one@example.com\t+1.2025550100\tREG.RU\t2020-10-30\n\
+musk4you.com\tJane Doe\tcover.one@example.com\t+1.2025550100\tREG.RU\t2020-07-03\n\
+4bittrex.net\tJane Doe\tcover.one@example.com\t+1.2025550100\tREG.RU\t2020-11-05\n\
+tesla4.net\tJane Doe\tcover.one@example.com\t+1.2025550100\tREG.RU\t2021-05-21\n\
+shiba4.net\tJane Doe\tcover.one@example.com\t+1.2025550100\tREG.RU\t2021-05-30\n\
+4biden.net\tJane Doe\tslip.two@example.net\t+1.2025550101\tREG.RU\t2020-12-20\n\
+chamath4.net\tJane Doe\tslip.two@example.net\t+1.2025550101\tREG.RU\t2021-01-22\n\
+elon4.net\tJane Doe\tslip.two@example.net\t+1.2025550101\tREG.RU\t2021-02-03\n\
+musk4promo.com\tJane Doe\tcover.three@example.org\t+1.2025550102\tREG.RU\t2020-07-03\n\
+litecoin4.net\tMary Roe\tslip.two@example.net\t+1.0000000000\tPDR/PublicDomainRegistry\t2022-02-07\n\
 this prose line has no tabs and no domain dot, so it is rejected and counted unreadable\n";
 
 // ===========================================================================
@@ -534,24 +537,24 @@ mod tests {
         let big = clusters.iter().max_by_key(|c| c.members.len()).unwrap();
         // email links + the shared-name bridge collapse the whole ring to ONE operator
         assert_eq!(big.members.len(), 10, "the whole ring is one operator");
-        assert_eq!(big.cover_name, "Anastasiya Giguleva", "the modal name is the cover");
+        assert_eq!(big.cover_name, "Jane Doe", "the modal name is the cover");
         assert_eq!(big.emails.len(), 3, "three registration emails, one operator");
-        assert_eq!(big.phones.len(), 4, "3 operator phones + litecoin4's placeholder (+7.000…) = 4 distinct values");
+        assert_eq!(big.phones.len(), 4, "3 operator phones + litecoin4's placeholder (+1.000…) = 4 distinct values");
     }
 
     #[test]
     fn ring_merge_is_name_bridged_not_selector_proven() {
-        // the courtroom-honest tiering: the ring is THREE selector-groups (popuseus×5,
-        // lubimova×4 incl. litecoin4, feedboter×1) fused ONLY by the shared cover-name.
+        // the courtroom-honest tiering: the ring is THREE selector-groups (cover.one×5,
+        // slip.two×4 incl. litecoin4, cover.three×1) fused ONLY by the shared cover-name.
         // that merge is a LEAD — a name is not a unique selector — never a flat PROVEN.
         let regs = parse(DEMO);
         let clusters = cluster(&regs);
         let big = clusters.iter().max_by_key(|c| c.members.len()).unwrap();
         assert!(big.name_bridged, "3 email-groups fused only by the cover-name = a LEAD merge, not PROVEN");
-        assert_eq!(big.selector_groups.len(), 3, "popuseus(5) + lubimova(4) + feedboter(1)");
+        assert_eq!(big.selector_groups.len(), 3, "cover.one(5) + slip.two(4) + cover.three(1)");
         let mut sizes: Vec<usize> = big.selector_groups.iter().map(|g| g.size).collect();
         sizes.sort_unstable();
-        assert_eq!(sizes, vec![1, 4, 5], "the PROVEN selector-groups are 5 and 4; feedboter is a lone name-linked domain");
+        assert_eq!(sizes, vec![1, 4, 5], "the PROVEN selector-groups are 5 and 4; cover.three is a lone name-linked domain");
     }
 
     #[test]
@@ -570,15 +573,15 @@ mod tests {
     }
 
     #[test]
-    fn cover_slip_surfaces_the_real_name() {
+    fn cover_slip_surfaces_the_divergent_name() {
         let regs = parse(DEMO);
         let clusters = cluster(&regs);
         let slips = detect_cover_slips(&regs, &clusters);
         assert_eq!(slips.len(), 1, "exactly one name diverges from the cover");
         assert_eq!(slips[0].domain, "litecoin4.net");
-        assert_eq!(slips[0].leaked_name, "christina lubimova");
-        assert_eq!(slips[0].cover_name, "Anastasiya Giguleva");
-        assert_eq!(slips[0].shared_email, "lubimova.christina@yandex.ru",
+        assert_eq!(slips[0].leaked_name, "Mary Roe");
+        assert_eq!(slips[0].cover_name, "Jane Doe");
+        assert_eq!(slips[0].shared_email, "slip.two@example.net",
                    "the slip is tied to the cover by a shared selector, not a guess");
     }
 
